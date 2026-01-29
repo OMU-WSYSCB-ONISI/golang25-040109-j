@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html>
+    <head>
+        <title>最終課題：多機能Webマップ（経路・地震情報API実装）</title>
+        <link rel="stylesheet" href="https://unpkg.com/leaflet@1.7.1/dist/leaflet.css" />
+        <script src="https://unpkg.com/leaflet@1.7.1/dist/leaflet.js"></script>
+    </head>
+    <body>
+        <div id="map" style="height: 90vh"></div>
+        <p>【機能】クリック：現在地からの経路探索 | 赤い✕：最新の震源地(API取得)</p>
+        <script>
+            // 地図の初期化
+            const map = L.map('map', {
+                center: [34.544865, 135.506274], 
+                zoom: 10,
+            });
+
+            // --- 背景レイヤーの設定 ---
+            const osm = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+                attribution: '&copy; OpenStreetMap contributors'
+            }).addTo(map);
+
+            const chiriin = L.tileLayer('https://cyberjapandata.gsi.go.jp/xyz/std/{z}/{x}/{y}.png', {
+                attribution: '国土地理院'
+            });
+
+            const aerial = L.tileLayer('https://cyberjapandata.gsi.go.jp/xyz/seamlessphoto/{z}/{x}/{y}.jpg', {
+                attribution: '国土地理院(航空写真)'
+            });
+
+            // レイヤーコントロールの追加
+            L.control.layers({
+                "OpenStreetMap": osm,
+                "地理院地図(標準)": chiriin,
+                "国土地理院(航空写真)": aerial
+            }).addTo(map);
+
+            // --- 現在地の取得 ---
+            let currentLocation = null;
+            map.locate({setView: true, maxZoom: 14});
+            map.on('locationfound', (e) => {
+                currentLocation = e.latlng;
+                L.marker(e.latlng).bindPopup("現在地").addTo(map);
+            });
+
+            // --- 地域の学校データ(GeoJSON) ---
+            fetch('./P29-21_27.geojson') 
+              .then((res) => res.json())
+              .then((json) => {
+                L.geoJSON(json, {
+                    onEachFeature: (feature, layer) => {
+                        layer.bindPopup("学校名: " + feature.properties.P29_004);
+                    }
+                }).addTo(map); 
+            });
+
+            // --- 地震情報API (P2P地震情報) へのチャレンジ --- [cite: 292, 317]
+            fetch('https://api.p2pquake.net/v2/history?codes=551&limit=1')
+              .then(res => res.json())
+              .then(data => {
+                  const quake = data[0].earthquake.hypocenter;
+                  const lat = quake.latitude;
+                  const lng = quake.longitude;
+                  const name = quake.name;
+                  // 震源地に✕印を表示
+                  L.marker([lat, lng], {
+                      icon: L.divIcon({className: 'quake-icon', html: '❌', iconSize: [20, 20]})
+                  }).bindPopup(`最新の震源地: ${name}`).addTo(map);
+              });
+
+            // --- クリックした地点への経路探索 (OSRM API) --- [cite: 143, 185]
+            let routeLayer = null;
+            map.on('click', async (e) => {
+                if (!currentLocation) {
+                    alert("現在地を取得中です。");
+                    return;
+                }
+                const url = `https://routing.openstreetmap.de/routed-car/route/v1/driving/${currentLocation.lng},${currentLocation.lat};${e.latlng.lng},${e.latlng.lat}?geometries=geojson&overview=full`;
+                const response = await fetch(url);
+                const json = await response.json();
+                if (routeLayer) map.removeLayer(routeLayer);
+                routeLayer = L.geoJSON(json['routes'][0]['geometry'], {
+                    style: { color: "#FF00FF", weight: 6, opacity: 0.7 }
+                }).addTo(map);
+            });
+
+            L.control.scale().addTo(map);
+        </script>
+        <style>
+            .quake-icon { font-size: 20px; text-align: center; }
+        </style>
+    </body>
+</html>
